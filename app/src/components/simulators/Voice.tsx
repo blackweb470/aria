@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { PhoneCall, Phone, Mic, MicOff, ShieldCheck, AlertCircle, Send } from "lucide-react";
 import { useSpeech, vibrate } from "@/hooks/use-speech";
 import type { AccessMode } from "@/types";
 
-type VoiceState = "idle" | "calling" | "listen" | "thinking" | "auth" | "done";
+type VoiceState = "idle" | "calling" | "listen" | "thinking" | "speaking" | "auth" | "done";
 const langs = ["English", "Pidgin", "Hausa", "Yoruba", "Igbo"];
 
 export default function VoiceScreen({ access }: { access: AccessMode }) {
@@ -31,82 +31,106 @@ export default function VoiceScreen({ access }: { access: AccessMode }) {
   };
 
   const [textInput, setTextInput] = useState("");
-  const [step, setStep] = useState<"menu" | "ask_recipient" | "ask_amount" | "ask_airtime_num" | "ask_airtime_amt" | "auth" | "done">("menu");
-  const [tx, setTx] = useState({ intent: "", amount: 0, recipient: "" });
+  const [stepState, setStepState] = useState<"menu" | "ask_recipient" | "ask_amount" | "ask_airtime_num" | "ask_airtime_amt" | "auth" | "done">("menu");
+  const stepRef = useRef(stepState);
+  const setStep = (s: any) => { stepRef.current = s; setStepState(s); };
+
+  const [txState, setTxState] = useState({ intent: "", amount: 0, recipient: "" });
+  const txRef = useRef(txState);
+  const setTx = (t: any) => { txRef.current = t; setTxState(t); };
 
   const processQuery = async (heard: string) => {
     add("you", heard);
     setState("thinking");
     const t = heard.toLowerCase();
+    const currentStep = stepRef.current;
+    const currentTx = txRef.current;
 
-    if (step === "menu") {
-      if (/1|send|transfer/.test(t)) {
-        setTx({ ...tx, intent: "send" });
+    if (currentStep === "menu") {
+      if (/1|one|send|transfer/.test(t)) {
+        setTx({ ...currentTx, intent: "send" });
         setStep("ask_recipient");
         await ariaSay("Who do you want to send money to? (e.g. Mama)");
-      } else if (/2|airtime|airtel/.test(t)) {
-        setTx({ ...tx, intent: "airtime" });
+        startListening();
+      } else if (/2|two|airtime|airtel/.test(t)) {
+        setTx({ ...currentTx, intent: "airtime" });
         setStep("ask_airtime_num");
         await ariaSay("Which number are you buying airtime for?");
-      } else if (/3|balance/.test(t)) {
+        startListening();
+      } else if (/3|three|balance/.test(t)) {
         await ariaSay("Your balance across all banks is one million, five hundred and seventy-one thousand, seven hundred naira. Say 1 to send money, 2 for airtime.");
         setStep("menu");
+        startListening();
       } else {
         await ariaSay("Sorry, please say 1 to send money, 2 for airtime, or 3 for balance.");
+        startListening();
       }
       setState("done");
       return;
     }
 
-    if (step === "ask_recipient") {
+    if (currentStep === "ask_recipient") {
       const recipient = /mama/.test(t) ? "Mama" : /chinedu|brother/.test(t) ? "Chinedu" : t;
-      setTx({ ...tx, recipient });
+      setTx({ ...currentTx, recipient });
       setStep("ask_amount");
       await ariaSay(`Sending to ${recipient}. How much are you sending?`);
       setState("done");
+      startListening();
       return;
     }
 
-    if (step === "ask_airtime_num") {
-      setTx({ ...tx, recipient: t });
+    if (currentStep === "ask_airtime_num") {
+      setTx({ ...currentTx, recipient: t });
       setStep("ask_airtime_amt");
       await ariaSay("And how much airtime?");
       setState("done");
+      startListening();
       return;
     }
 
-    if (step === "ask_amount" || step === "ask_airtime_amt") {
-      const amountMatch = t.match(/(\d{1,3}(?:[,.]?\d{3})*)\s*(k|thousand|naira)?/);
+    if (currentStep === "ask_amount" || currentStep === "ask_airtime_amt") {
       let amount = 0;
+      const amountMatch = t.match(/(\d{1,3}(?:[,.]?\d{3})*)\s*(k|thousand|naira)?/);
       if (amountMatch) {
         amount = parseInt(amountMatch[1].replace(/[,.]/g, ""), 10);
         if (/k|thousand/.test(amountMatch[2] ?? "")) amount *= 1000;
+      } else if (/fifteen/.test(t)) {
+        amount = 15000;
+      } else if (/ten/.test(t)) {
+        amount = 10000;
+      } else if (/five/.test(t)) {
+        amount = 5000;
+      } else if (/one/.test(t)) {
+        amount = 1000;
       }
+      
       if (amount === 0) {
         await ariaSay("I didn't catch the amount. Please say a number, like fifteen thousand.");
         setState("done");
+        startListening();
         return;
       }
-      setTx({ ...tx, amount });
+      setTx({ ...currentTx, amount });
       setStep("auth");
-      if (tx.intent === "send") {
-        await ariaSay(`Send ${amount.toLocaleString()} naira to ${tx.recipient}. Say "confirm" to authorise.`);
+      if (currentTx.intent === "send") {
+        await ariaSay(`Send ${amount.toLocaleString()} naira to ${currentTx.recipient}. To prevent fraud, please say your 4-digit PIN or type it below to authorise.`);
       } else {
-        await ariaSay(`Buy ${amount.toLocaleString()} naira airtime for ${tx.recipient}. Say "confirm" to authorise.`);
+        await ariaSay(`Buy ${amount.toLocaleString()} naira airtime for ${currentTx.recipient}. To prevent fraud, please say your 4-digit PIN or type it below to authorise.`);
       }
       setState("auth");
+      startListening();
       return;
     }
 
-    if (state === "auth" || step === "auth") {
-      if (/confirm|yes|ok|send|do it|1/.test(t)) {
-        await ariaSay("Voice print matched. Transaction processing.");
+    if (state === "auth" || currentStep === "auth") {
+      if (/\d/.test(t) || /pin|confirm|yes|ok|send|do it|1|one/.test(t)) {
+        await ariaSay("Authenticating... Voice print and PIN matched. Transaction processing.");
         vibrate([120, 60, 240]);
-        await ariaSay(`Done. ${tx.intent === "send" ? "Money sent" : "Airtime bought"}. Receipt sent.`);
+        await ariaSay(`Done. ${currentTx.intent === "send" ? "Money sent" : "Airtime bought"}. Receipt sent.`);
         setStep("menu");
         setState("done");
       } else {
-        await ariaSay("Cancelled. No money was sent.");
+        await ariaSay("Transaction cancelled.");
         setStep("menu");
         setState("done");
       }
@@ -124,7 +148,11 @@ export default function VoiceScreen({ access }: { access: AccessMode }) {
     setState("listen");
     try {
       const heard = await listen(lang);
-      if (heard) await processQuery(heard);
+      if (heard) {
+        await processQuery(heard);
+      } else {
+        setState("done");
+      }
     } catch (e: any) {
       setError(e?.message ?? "Microphone error. Try typing below.");
       setState("done");
@@ -136,17 +164,15 @@ export default function VoiceScreen({ access }: { access: AccessMode }) {
   const startCall = async () => {
     setError(null);
     setTranscript([]);
-    setState("calling");
+    setState("done");
     setStep("menu");
     setTx({ intent: "", amount: 0, recipient: "" });
-    setTimeout(async () => {
-      setState("done");
-      const greeting = lang === "Pidgin"
-        ? "Welcome back. Say 1 to send money, 2 to buy airtime, 3 for balance."
-        : "Welcome to ARIA. Say 1 to send money, 2 to buy airtime, or 3 for balance.";
-      await ariaSay(greeting);
-      startListening();
-    }, 1400);
+    
+    const greeting = lang === "Pidgin"
+      ? "Welcome back. Say 1 to send money, 2 to buy airtime, 3 for balance."
+      : "Welcome to ARIA. Say 1 to send money, 2 to buy airtime, or 3 for balance.";
+    await ariaSay(greeting);
+    startListening();
   };
 
   const endCall = () => {

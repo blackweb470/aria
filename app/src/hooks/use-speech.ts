@@ -77,17 +77,27 @@ export function useSpeech() {
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
-  const speak = useCallback((text: string, _lang?: string, rate?: number) => {
-    if (!state.supported.tts) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = rate ?? 1;
-    utteranceRef.current = utterance;
-    setState((s) => ({ ...s, speaking: true }));
-    utterance.onend = () => {
-      setState((s) => ({ ...s, speaking: false }));
-    };
-    window.speechSynthesis.speak(utterance);
+  const speak = useCallback((text: string, _lang?: string, rate?: number): Promise<void> => {
+    return new Promise((resolve) => {
+      if (!state.supported.tts) {
+        resolve();
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = rate ?? 1;
+      utteranceRef.current = utterance;
+      setState((s) => ({ ...s, speaking: true }));
+      utterance.onend = () => {
+        setState((s) => ({ ...s, speaking: false }));
+        resolve();
+      };
+      utterance.onerror = () => {
+        setState((s) => ({ ...s, speaking: false }));
+        resolve();
+      };
+      window.speechSynthesis.speak(utterance);
+    });
   }, [state.supported.tts]);
 
   const stop = useCallback(() => {
@@ -122,6 +132,7 @@ export function useSpeech() {
       };
       recognition.onend = () => {
         setState((s) => ({ ...s, listening: false }));
+        resolve("");
       };
 
       recognition.start();
